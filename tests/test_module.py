@@ -88,8 +88,9 @@ with tempfile.TemporaryDirectory() as out:
     # cluster-with-oracle: a count some resolution produces is hit exactly, from either side of 1
     for r in (0.2, 3):
         k = clusters("r", r).n_unique()
+        (out / "truth_num.txt").write_text(f"{k}\n")
         run("cluster_with_oracle.py", out / "o", "--neighbors_h5", out / "t_neighbors.h5",
-            "--n_clusters", k, "--random_seed", 42)
+            "--rawdata_clusters_truth_num", out / "truth_num.txt", "--random_seed", 42)
         df = pl.read_csv(out / "o" / "t_clusters.tsv", separator="\t")
         assert df["cell_id"].to_list() == cells and df["cluster"].n_unique() == k
 
