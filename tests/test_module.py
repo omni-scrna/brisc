@@ -85,4 +85,28 @@ with tempfile.TemporaryDirectory() as out:
     assert 1 < clusters("c", 0.2).n_unique() < a.n_unique()
     clusters("d", 1.0, "--min_cluster_size", 1)   # the path that skips the kNN lists
 
+    # cluster-with-oracle: a count some resolution produces is hit exactly, from either side of 1
+    for r in (0.2, 3):
+        k = clusters("r", r).n_unique()
+        run("cluster_with_oracle.py", out / "o", "--neighbors_h5", out / "t_neighbors.h5",
+            "--n_clusters", k, "--random_seed", 42)
+        df = pl.read_csv(out / "o" / "t_clusters.tsv", separator="\t")
+        assert df["cell_id"].to_list() == cells and df["cluster"].n_unique() == k
+
+# the search itself: the probes and choice pinned in the cases shared with resolution_search.R
+sys.path.insert(0, str(ROOT / "src"))
+import json  # noqa: E402
+from resolution_search import search_resolution  # noqa: E402
+
+for case in json.loads((ROOT / "tests/resolution_search_cases.json").read_text()):
+    probes = []
+
+    def at(r, breaks=case["breaks"]):
+        probes.append(r)
+        return list(range([k for b, k in breaks if b <= r][-1]))   # k of the last break <= r
+
+    got = search_resolution(at, case["n"], log=lambda m: None)
+    want = case["expect"]
+    assert (probes, got["k"], got["resolution"]) == (want["probes"], want["k"], want["resolution"]), case["name"]
+
 print("OK")

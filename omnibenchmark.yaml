@@ -4,6 +4,7 @@ entrypoints:
   pca: pca.py
   knn: knn.py
   cluster: cluster.py
+  cluster-with-oracle: cluster_with_oracle.py
 
 # common code
 # `pixi run -e dev sync` (from this module root) refreshes it.
