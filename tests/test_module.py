@@ -105,4 +105,29 @@ with tempfile.TemporaryDirectory() as out:
     assert 1 < clusters("c", 0.2).n_unique() < a.n_unique()
     clusters("d", 1.0, "--min_cluster_size", 1)   # the path that skips the kNN lists
 
+    # rows of different length (Seurat's graph: a duplicate cell in place of the cell itself
+    # leaves a row one neighbour longer): each cell keeps its k nearest, k the shortest row
+    sys.path.insert(0, str(ROOT))
+    from cluster import neighbor_lists
+    order = np.argsort(D.data.reshape(n, -1), axis=1, kind="stable")
+    assert (neighbor_lists(D) == np.take_along_axis(D.indices.reshape(n, -1), order, axis=1)).all()
+    k = np.diff(D.indptr)[0]
+    far = [next(j for j in range(n) if j != i and j not in set(D.indices[D.indptr[i]:D.indptr[i + 1]]))
+           for i in range(5)]
+    extra = sp.csr_array((np.full(5, 1e6), (np.arange(5), far)), shape=(n, n))
+    R = (D + extra).tocsr()  # rows 0-4 get one far neighbour more
+    R.sort_indices()
+    assert set(np.diff(R.indptr)) == {k, k + 1}
+    L = neighbor_lists(R)
+    assert L.shape == (n, k) and (L == neighbor_lists(D)).all()  # the far one is the one dropped
+    with h5py.File(out / "t_neighbors.h5") as src, h5py.File(out / "ragged_neighbors.h5", "w") as h5:
+        for key in ("cell_ids", "connectivities"):
+            src.copy(key, h5)
+        for key, val in (("data", R.data), ("indices", R.indices), ("indptr", R.indptr)):
+            h5[key] = val
+    (out / "e").mkdir()
+    run("cluster.py", out / "e", "--neighbors_h5", out / "ragged_neighbors.h5",
+        "--resolution", 1.0, "--random_seed", 42)
+    assert pl.read_csv(out / "e" / "t_clusters.tsv", separator="\t")["cluster"].null_count() == 0
+
 print("OK")

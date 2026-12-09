@@ -8,7 +8,10 @@ Output clusters_tsv: cell_id<TAB>cluster.
 
 brisc also merges clusters smaller than --min_cluster_size into the cluster of
 their nearest neighbour, which needs the kNN lists: those are rebuilt from the
-root distance CSR, so every cell must have the same number of neighbours there.
+root distance CSR. brisc wants the same number of neighbours for every cell, so
+when the rows differ (Seurat's graph: annoy sometimes returns a duplicate cell in
+place of the cell itself, which leaves that row one neighbour longer) every cell
+keeps its k nearest, k being the shortest row.
 """
 
 import argparse
@@ -43,15 +46,17 @@ def read_csr(grp, n):
 
 
 def neighbor_lists(distances):
-    """CSR kNN distances -> (n_cells, k) neighbour indices, nearest first."""
+    """CSR kNN distances -> (n_cells, k) neighbour indices, nearest first; k is the shortest
+    row, so a longer row keeps its k nearest. Ties keep their order in the CSR."""
     degree = np.diff(distances.indptr)
-    if (degree != degree[0]).any():
-        raise SystemExit("the kNN graph has a varying number of neighbours per cell "
-                         f"({degree.min()}..{degree.max()}), so brisc's small-cluster "
+    k = int(degree.min())
+    if k == 0:
+        raise SystemExit("a cell has no neighbours in the kNN graph, so brisc's small-cluster "
                          "merge cannot use it; pass --min_cluster_size 1")
-    k = int(degree[0])
-    order = np.argsort(distances.data.reshape(-1, k), axis=1, kind="stable")
-    return np.take_along_axis(distances.indices.reshape(-1, k), order, axis=1).astype(np.uint32)
+    row = np.repeat(np.arange(len(degree)), degree)
+    order = np.lexsort((distances.data, row))          # by row, then distance; stable
+    take = distances.indptr[:-1, None] + np.arange(k)  # each row's first k after sorting
+    return distances.indices[order][take].astype(np.uint32)
 
 
 def run_cluster(connectivities, neighbors, cells, resolution, seed, min_cluster_size):
