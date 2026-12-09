@@ -16,6 +16,9 @@ h5py = ">=3.16,<4"
 numpy = ">=2,<3"
 scipy = ">=1.16,<2"
 polars = ">=1.43,<2"
+# knn --connectivities: snn through igraph's Jaccard index, umap through umap-learn
+python-igraph = ">=0.11,<2"
+umap-learn = ">=0.5.4,<0.7"
 
 # PyPI wheel, not the conda-forge build: that one hard-depends on r-seurat
 # (the whole R stack) for the Seurat converters, which no entrypoint here uses.

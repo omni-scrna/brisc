@@ -10,6 +10,16 @@ Output neighbors_h5, the layout every CLUST arm and graph metric reads:
   /data /indices /indptr                  kNN distances, CSR, at the root
   /connectivities/{data,indices,indptr}   SNN Jaccard weights, CSR, symmetric
 
+--connectivities sets the edge weights written as /connectivities, on the same
+neighbours:
+  native  brisc's shared_neighbors() (today's behaviour, the default).
+  snn     Seurat's SNN as every kNN module writes it: |N_i & N_j| / |N_i | N_j| over
+          neighbour sets with each cell itself included, edges below --snn_prune
+          (default 1/15, Seurat's prune.SNN) removed, diagonal 1. The index is
+          igraph's (Graph.similarity_jaccard, loops=True).
+  umap    UMAP's fuzzy simplicial set: umap-learn's fuzzy_simplicial_set on these
+          neighbours, with its defaults.
+
 Two conversions to the stage's conventions, both scanpy's:
   - n_neighbors counts the cell itself, brisc's num_neighbors does not, so
     num_neighbors = n_neighbors - 1 (the same row degree as nn_scanpy).
@@ -40,7 +50,72 @@ def parse_args():
     p.add_argument("--n_neighbors", type=int, required=True,
                    help="neighbourhood size, the cell itself included")
     p.add_argument("--random_seed", type=int, required=True)
+    p.add_argument("--connectivities", choices=["native", "snn", "umap"], default="native",
+                   help="edge weights: native (brisc's shared_neighbors), snn (Seurat's SNN) or umap")
+    p.add_argument("--snn_prune", type=float, default=1 / 15,
+                   help="--connectivities snn: drop edges below this Jaccard index (Seurat's prune.SNN)")
     return p.parse_args()
+
+
+def _knn_edges(distances):
+    """(rows, cols) of every stored kNN entry: a neighbour at distance 0 (a duplicate
+    cell) is stored explicitly and is a neighbour, so this reads the structure, not
+    the values (`nonzero()` would drop it)."""
+    rows = np.repeat(np.arange(distances.shape[0]), np.diff(distances.indptr))
+    return rows, distances.indices
+
+
+def snn_connectivities(distances, prune=1 / 15, chunk=1_000_000):
+    """Seurat's SNN graph (FindNeighbors' prune.SNN) from a kNN graph, with igraph's
+    Jaccard index: Graph.similarity_jaccard(mode="out", loops=True) is
+    |N_i & N_j| / |N_i | N_j| over out-neighbour sets with each cell itself included.
+    It is asked only for the pairs that share a neighbour (A A^T, self included), the
+    only ones with a non-zero index, in chunks; edges below `prune` dropped.
+    Symmetric, diagonal 1."""
+    import igraph
+
+    n = distances.shape[0]
+    rows, cols = _knn_edges(distances)
+    g = igraph.Graph(n=n, edges=list(zip(rows.tolist(), cols.tolist())), directed=True)
+    a = sp.csr_array((np.ones(len(rows), dtype=np.int32), (rows, cols)), shape=(n, n))
+    a = a + sp.eye_array(n, dtype=np.int32, format="csr")
+    cand = sp.triu(a @ a.T).tocoo()                     # i <= j sharing a neighbour
+    r, c = cand.row, cand.col
+    jac = np.concatenate([
+        g.similarity_jaccard(pairs=list(zip(r[s:s + chunk].tolist(), c[s:s + chunk].tolist())),
+                             mode="out", loops=True)
+        for s in range(0, len(r), chunk)]) if len(r) else np.zeros(0)
+    keep = jac >= prune
+    r, c, jac = r[keep], c[keep], jac[keep]
+    off = r != c                                          # mirror the upper triangle
+    return sp.csr_array((np.concatenate([jac, jac[off]]),
+                         (np.concatenate([r, c[off]]), np.concatenate([c, r[off]]))), shape=(n, n))
+
+
+def umap_connectivities(distances):
+    """UMAP's fuzzy simplicial set: umap-learn's fuzzy_simplicial_set, with its defaults,
+    on each cell's neighbours (itself first, at distance 0, as umap-learn's own search
+    returns them)."""
+    from umap.umap_ import fuzzy_simplicial_set
+
+    idx, dst = with_self(distances)
+    g, _, _ = fuzzy_simplicial_set(sp.coo_matrix((idx.shape[0], 1)), idx.shape[1], None, None,
+                                   knn_indices=np.ascontiguousarray(idx),
+                                   knn_dists=np.ascontiguousarray(dst))
+    return sp.csr_array(g)
+
+
+def with_self(distances):
+    """Each cell's neighbours as dense (n x k) index and distance arrays, itself first at
+    distance 0, the rest nearest first: the layout umap-learn's knn_indices/knn_dists take."""
+    n = distances.shape[0]
+    k = np.diff(distances.indptr)[0]
+    idx = distances.indices.reshape(n, k)
+    dst = distances.data.reshape(n, k)
+    order = np.argsort(dst, axis=1, kind="stable")
+    idx, dst = np.take_along_axis(idx, order, 1), np.take_along_axis(dst, order, 1)
+    return (np.hstack([np.arange(n)[:, None], idx]),
+            np.hstack([np.zeros((n, 1)), dst]))
 
 
 def run_knn(embedding, cells, n_neighbors, seed):
@@ -75,6 +150,10 @@ def main():
     distances, connectivities = run_knn(df[:, 1:].to_numpy(), cells,
                                         args.n_neighbors, args.random_seed)
     assert (np.diff(distances.indptr) == args.n_neighbors - 1).all()
+    if args.connectivities == "snn":
+        connectivities = snn_connectivities(distances, args.snn_prune)
+    elif args.connectivities == "umap":
+        connectivities = umap_connectivities(distances)
 
     oid = "neighbors_corrected_h5" if "neighbors_corrected_h5" in dict(args.outputs) else "neighbors_h5"
     out = cli.output_path(args, oid, "_neighbors.h5")
@@ -82,7 +161,7 @@ def main():
         h5.create_dataset("cell_ids", data=np.array(cells, dtype="S"))
         write_csr(h5, distances)
         write_csr(h5.create_group("connectivities"), connectivities)
-    print(f"  wrote: {out} ({distances.nnz} kNN edges, {connectivities.nnz} SNN edges)")
+    print(f"  wrote: {out} ({distances.nnz} kNN edges, {connectivities.nnz} {args.connectivities} edges)")
 
 
 if __name__ == "__main__":

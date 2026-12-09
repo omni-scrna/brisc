@@ -9,6 +9,8 @@ dependencies:
 - numpy >=2,<3
 - scipy >=1.16,<2
 - polars >=1.43,<2
+- python-igraph >=0.11,<2
+- umap-learn >=0.5.4,<0.7
 - pip
 - pip:
   - brisc==0.2.5

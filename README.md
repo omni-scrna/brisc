@@ -20,7 +20,10 @@ What differs from the sibling arms:
 - **kNN is approximate** (IVF-flat). `n_neighbors` counts the cell itself, as
   in scanpy, so brisc is asked for `n_neighbors - 1`. Distances are written
   Euclidean (brisc keeps them squared).
-- **`/connectivities` is the Jaccard SNN graph**, not scanpy's UMAP weights.
+- **`/connectivities` is brisc's Jaccard SNN graph** by default, not scanpy's UMAP
+  weights. `--connectivities snn` writes Seurat's SNN (igraph's Jaccard index, each
+  cell in its own neighbour set, pruned below 1/15) and `--connectivities umap`
+  UMAP's fuzzy simplicial set (umap-learn), both on the same neighbours.
 - **Leiden is serial and deterministic** for a seed. Clusters under
   `min_cluster_size` cells are merged into a neighbour's cluster.
 - Threads come from `OMP_NUM_THREADS` (default 1). Single-threaded PCA differs
