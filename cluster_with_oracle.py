@@ -8,6 +8,7 @@ whose loading and clustering it reuses.
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -57,6 +58,9 @@ def main():
     assert len(labels) == len(cells) and labels.null_count() == 0
     print(f"  resolution {hit['resolution']:.5g} gives {hit['k']} clusters "
           f"(target {args.n_clusters}), {hit['probes']} Leiden runs")
+    # under the -prof entrypoint denet drops this process's output, so the result is also a file
+    Path(args.output_dir, "oracle.json").write_text(
+        json.dumps({"resolution": hit["resolution"], "clusters": hit["k"], "probes": hit["probes"]}))
 
     oid = "clusters_corrected_tsv" if "clusters_corrected_tsv" in dict(args.outputs) else "clusters_tsv"
     out = cli.output_path(args, oid, "_clusters.tsv")
