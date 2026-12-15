@@ -57,6 +57,11 @@ def neighbor_lists(distances):
 
 
 def run_cluster(connectivities, neighbors, cells, resolution, seed, min_cluster_size):
+    # brisc's Leiden leaves every cell in a cluster by itself when the graph has self-loops
+    # (its own graphs have none; the snn graphs of the kNN modules have one per cell)
+    connectivities = sp.csr_array(connectivities)
+    connectivities = connectivities - sp.diags_array(connectivities.diagonal(), format="csr")
+    connectivities.eliminate_zeros()
     sc = SingleCell(X=sp.csr_array((len(cells), 1), dtype=np.float32),   # brisc wants an X
                     obs=pl.DataFrame({"cell_id": cells}),
                     var=pl.DataFrame({"gene_id": ["-"]}),
