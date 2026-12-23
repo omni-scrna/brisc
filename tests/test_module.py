@@ -30,20 +30,27 @@ def table(path):
 with tempfile.TemporaryDirectory() as out:
     out = Path(out)
 
-    # PCA: scores and loadings equal a dense standardised SVD, up to sign
-    run("pca.py", out, "--normalized_selected_h5", H5, "--n_components", K, "--random_seed", 42)
-    cells, E = table(out / "t_embedding.tsv")
-    genes, V = table(out / "t_loadings.tsv")
+    # PCA: scores and loadings equal a dense SVD, up to sign; centred only first (--scale False),
+    # then standardised (--scale True), whose outputs the stages below run on
+    X = None
+    for scale in (False, True):
+        run("pca.py", out, "--normalized_selected_h5", H5, "--n_components", K, "--random_seed", 42,
+            "--scale", scale)
+        cells, E = table(out / "t_embedding.tsv")
+        genes, V = table(out / "t_loadings.tsv")
+        if X is None:
+            with h5py.File(H5) as h5:
+                g = h5["matrix"]
+                X = sp.csc_array((g["data"][:], g["indices"][:], g["indptr"][:]),
+                                 shape=tuple(g["shape"][:])).T.toarray()
+        Z = (X - X.mean(0)) / (X.std(0, ddof=1) if scale else 1)
+        U, S, Vt = np.linalg.svd(Z, full_matrices=False)
+        assert np.allclose(np.abs(E), np.abs(U[:, :K] * S[:K]), atol=1e-3 * S[0]), scale
+        assert np.allclose(np.abs(V), np.abs(Vt[:K].T), atol=1e-3), scale
     with h5py.File(H5) as h5:
         g = h5["matrix"]
-        X = sp.csc_array((g["data"][:], g["indices"][:], g["indptr"][:]),
-                         shape=tuple(g["shape"][:])).T.toarray()
         assert cells == list(g["barcodes"][:].astype(str))
         assert genes == list(g["genes"][:].astype(str))
-    Z = (X - X.mean(0)) / X.std(0, ddof=1)
-    U, S, Vt = np.linalg.svd(Z, full_matrices=False)
-    assert np.allclose(np.abs(E), np.abs(U[:, :K] * S[:K]), atol=1e-3 * S[0])
-    assert np.allclose(np.abs(V), np.abs(Vt[:K].T), atol=1e-3)
 
     # kNN: n_neighbors - 1 Euclidean neighbours per cell, near-exact, symmetric SNN
     run("knn.py", out, "--embedding_tsv", out / "t_embedding.tsv", "--n_neighbors", NN, "--random_seed", 42)

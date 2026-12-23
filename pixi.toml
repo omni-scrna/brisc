@@ -20,4 +20,4 @@ polars = ">=1.43,<2"
 # PyPI wheel, not the conda-forge build: that one hard-depends on r-seurat
 # (the whole R stack) for the Seurat converters, which no entrypoint here uses.
 [pypi-dependencies]
-brisc = "==0.2.5"
+brisc = "==0.3.0"

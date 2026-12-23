@@ -1,0 +1,19 @@
+# The module's own tests: pca -> knn -> cluster on tests/data, in the locked pixi env.
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: prefix-dev/setup-pixi@v0.9.6
+        with:
+          locked: true
+      - run: pixi run check
+      - run: pixi run test
