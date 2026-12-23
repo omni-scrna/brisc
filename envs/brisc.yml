@@ -11,4 +11,4 @@ dependencies:
 - polars >=1.43,<2
 - pip
 - pip:
-  - brisc==0.2.5
+  - brisc==0.3.0
