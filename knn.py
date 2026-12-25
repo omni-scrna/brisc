@@ -20,15 +20,10 @@ import argparse
 import sys
 from pathlib import Path
 
-import h5py
-import numpy as np
-import polars as pl
-import scipy.sparse as sp
-from brisc import SingleCell
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from common import cli  # noqa: E402
-from threads import NUM_THREADS  # noqa: E402
+import shared_io  # noqa: E402
 
 
 def parse_args():
@@ -43,26 +38,10 @@ def parse_args():
     return p.parse_args()
 
 
-def run_knn(embedding, cells, n_neighbors, seed):
-    """-> (distances, connectivities), both CSR n_cells x n_cells."""
-    sc = SingleCell(X=sp.csr_array((len(cells), 1), dtype=np.float32),   # brisc wants an X
-                    obs=pl.DataFrame({"cell_id": cells}),
-                    var=pl.DataFrame({"gene_id": ["-"]}),
-                    obsm={"pca": np.ascontiguousarray(embedding, dtype=np.float32)},
-                    num_threads=NUM_THREADS)
+def run_knn(sc, n_neighbors, seed):
+    """sc: a SingleCell with obsm["pca"]; returns it with the kNN lists and the shared-neighbour graph."""
     sc = sc.neighbors(QC_column=None, num_neighbors=n_neighbors - 1, seed=seed)
-    sc = sc.shared_neighbors(QC_column=None)
-    idx = sc.obsm["neighbors"]
-    n, k = idx.shape
-    distances = sp.csr_array(
-        (np.sqrt(sc.obsm["distances"].ravel()), idx.ravel(), np.arange(0, n * k + 1, k)),
-        shape=(n, n))
-    return distances, sp.csr_array(sc.obsp["shared_neighbors"])
-
-
-def write_csr(grp, m):
-    for key in ("data", "indices", "indptr"):
-        grp.create_dataset(key, data=getattr(m, key))
+    return sc.shared_neighbors(QC_column=None)
 
 
 def main():
@@ -70,19 +49,11 @@ def main():
     print(f"Full command: {' '.join(sys.argv)}")
     Path(args.output_dir).mkdir(parents=True, exist_ok=True)
 
-    df = pl.read_csv(args.embedding_tsv, separator="\t")   # first column = cell ids
-    cells = df[:, 0].to_list()
-    distances, connectivities = run_knn(df[:, 1:].to_numpy(), cells,
-                                        args.n_neighbors, args.random_seed)
-    assert (np.diff(distances.indptr) == args.n_neighbors - 1).all()
+    sc = run_knn(shared_io.read_embeddings(args.embedding_tsv), args.n_neighbors, args.random_seed)
+    assert sc.obsm["neighbors"].shape == (sc.obs.height, args.n_neighbors - 1)
 
     oid = "neighbors_corrected_h5" if "neighbors_corrected_h5" in dict(args.outputs) else "neighbors_h5"
-    out = cli.output_path(args, oid, "_neighbors.h5")
-    with h5py.File(out, "w") as h5:
-        h5.create_dataset("cell_ids", data=np.array(cells, dtype="S"))
-        write_csr(h5, distances)
-        write_csr(h5.create_group("connectivities"), connectivities)
-    print(f"  wrote: {out} ({distances.nnz} kNN edges, {connectivities.nnz} SNN edges)")
+    shared_io.write_graph(sc, cli.output_path(args, oid, "_neighbors.h5"))
 
 
 if __name__ == "__main__":
