@@ -24,6 +24,7 @@ from brisc import SingleCell
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 from common import cli  # noqa: E402
+import shared_io  # noqa: E402
 from threads import NUM_THREADS  # noqa: E402
 
 
@@ -52,27 +53,8 @@ def run_pca(X, cells, genes, n_components, seed, scale):
     sc = SingleCell(X=X, obs=pl.DataFrame({"cell_id": cells}),
                     var=pl.DataFrame({"gene_id": genes}), num_threads=NUM_THREADS)
     sc.uns["normalized"] = True   # the NORM stage did it; pca() checks the flag
-    sc = sc.pca(QC_column=None, hvg_column=None, num_PCs=n_components, seed=seed,
-                scale=scale, max_value=None, verbose=True)
-    E = sc.obsm["pca"].astype(np.float64)
-
-    # loadings: V = Z'E / s^2 with Z = (X - mu) / sd (sd = 1 without --scale), kept sparse
-    X = sp.csr_array(X, dtype=np.float64)
-    n = X.shape[0]
-    mu = X.sum(axis=0) / n
-    sd = np.sqrt((X.multiply(X).sum(axis=0) - n * mu**2) / (n - 1)) if scale else np.ones_like(mu)
-    ZtE = X.T @ E - np.outer(mu, E.sum(axis=0))
-    # a constant gene has no standardised value: it carries no loading
-    V = np.divide(ZtE, sd[:, None], out=np.zeros_like(ZtE), where=sd[:, None] > 0)
-    return E, V / (E**2).sum(axis=0)
-
-
-def write_tsv(path, matrix, ids, id_name):
-    # header has the id column named; rows are id + values (the sibling layout)
-    cols = [f"PC{i + 1}" for i in range(matrix.shape[1])]
-    pl.from_numpy(matrix, schema=cols).insert_column(
-        0, pl.Series(id_name, ids)).write_csv(path, separator="\t")
-    print(f"  wrote: {path}")
+    return sc.pca(QC_column=None, hvg_column=None, num_PCs=n_components, seed=seed,
+                  scale=scale, max_value=None, verbose=True)
 
 
 def main():
@@ -82,12 +64,12 @@ def main():
 
     X, cells, genes = read_matrix(args.normalized_selected_h5)
     print(f"  matrix (cells x genes): {X.shape}, threads: {NUM_THREADS}")
-    E, V = run_pca(X, cells, genes, args.n_components, args.random_seed, args.scale)
+    sc = run_pca(X, cells, genes, args.n_components, args.random_seed, args.scale)
+    E = sc.obsm["pca"]
     assert E.shape == (len(cells), args.n_components) and np.isfinite(E).all()
-    assert V.shape == (len(genes), args.n_components)
 
-    write_tsv(cli.output_path(args, "embedding_tsv", "_embedding.tsv"), E, cells, "cell_id")
-    write_tsv(cli.output_path(args, "loadings_tsv", "_loadings.tsv"), V, genes, "gene_id")
+    shared_io.write_embeddings(sc, cli.output_path(args, "embedding_tsv", "_embedding.tsv"))
+    shared_io.write_loadings(sc, cli.output_path(args, "loadings_tsv", "_loadings.tsv"), args.scale)
 
 
 if __name__ == "__main__":

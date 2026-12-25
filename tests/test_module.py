@@ -83,4 +83,12 @@ with tempfile.TemporaryDirectory() as out:
     assert 1 < clusters("c", 0.2).n_unique() < a.n_unique()
     clusters("d", 1.0, "--min_cluster_size", 1)   # the path that skips the kNN lists
 
+    # One SingleCell through the three stages in one process (what a fusing driver does by swapping
+    # src/shared_io.py's functions for an in-memory handoff): the same partition as the stage files give
+    sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+    import cluster as cluster_stage, knn as knn_stage, pca as pca_stage
+    sc = pca_stage.run_pca(*pca_stage.read_matrix(H5), K, 42, True)
+    sc = cluster_stage.run_cluster(knn_stage.run_knn(sc, NN, 42), 1.0, 42, 5)
+    assert sc.obs["cluster"].cast(pl.String).to_list() == [str(x) for x in a.to_list()]
+
 print("OK")
